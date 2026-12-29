@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Снег</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1a1a1a}
+canvas{display:block;width:100%;height:100%;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#ui{position:fixed;display:flex;align-items:center;gap:14px;font:15px system-ui,sans-serif;color:#cfcfcf}
+#ui button{font:inherit;color:inherit;background:#454545;border:0;border-radius:12px;padding:10px 14px}
+#ui label{flex:1;display:flex;align-items:center;gap:10px}
+#ui input{flex:1;min-width:0;accent-color:#cfe0f5}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui"><button id="blow">Ветерок</button><label>Снег <input id="amount" type="range" min="0" max="100" value="40"></label></div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),S=3,MAXR=38;
+let puffs=[],W=0,H=0,box,h,grain,flakes=[],men=[],held=null,p=null,wind=0,amount=40,clock=0,gustAt=-1e9;
+const ui=document.getElementById('ui');
+document.getElementById('amount').oninput=e=>amount=+e.target.value;
+document.getElementById('blow').onclick=()=>{gustAt=clock};
+
+function makeGrain(){
+  const g=document.createElement('canvas');g.width=g.height=128;
+  const k=g.getContext('2d');
+  for(let i=0;i<1100;i++){
+    k.fillStyle=Math.random()<.55?'rgba(130,130,145,.09)':'rgba(255,255,255,.35)';
+    const s=Math.random()*1.4+.4;k.fillRect(Math.random()*128,Math.random()*128,s,s);
+  }
+  return x.createPattern(g,'repeat');
+}
+function resize(){
+  const d=devicePixelRatio||1,oldW=W,oldY=box?box.y:0;W=c.clientWidth;H=c.clientHeight;
+  c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0);grain=makeGrain();
+  const w=Math.min(W-40,680);box={x:(W-w)/2,y:H*.72,w,h:110};
+  ui.style.left=box.x+18+'px';ui.style.width=w-36+'px';ui.style.top=box.y+42+'px';
+  if(W===oldW){for(const m of men)m.base+=box.y-oldY;return}
+  h=new Float32Array(Math.ceil(w/S)+1);men=[];held=null;
+  flakes=Array.from({length:120},()=>flake(Math.random()*H));
+}
+function flake(y=-5){return{x:Math.random()*W,y,r:.8+Math.random()*1.7,s:Math.random()*7}}
+const col=px=>Math.max(0,Math.min(h.length-1,Math.round((px-box.x)/S)));
+const over=px=>px>=box.x&&px<=box.x+box.w;
+const edge=px=>{const d=Math.max(0,Math.min(px-box.x,box.x+box.w-px));return d<24?box.y+24-Math.sqrt(576-(24-d)**2):box.y};
+const surf=px=>edge(px)-h[col(px)];
+function pile(px,v,spread){
+  const i=col(px);
+  for(let k=-spread;k<=spread;k++){const j=i+k;if(j>=0&&j<h.length&&box.y-h[j]>60)h[j]+=v*(1-Math.abs(k)/(spread+1))/(spread+1)}
+}
+// centers of every ball in a snowman, bottom first
+function centers(m){
+  let y=m.base;
+  return m.parts.map((q,i)=>{y-=i?m.parts[i-1].r*.78+q.r*.82:q.r*.85;return{x:m.x+q.dx,y,r:q.r,q}});
+}
+function retarget(m){
+  const base=m.parts[0];base.tr=base.r;
+  m.parts.forEach((q,i)=>{if(i)q.tr=base.r*[1,.7,.52][i]});
+}
+function at(e){const r=c.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+
+c.onpointerdown=e=>{
+  c.setPointerCapture(e.pointerId);p=at(e);
+  for(let n=men.length-1;n>=0;n--){
+    const m=men[n],all=centers(m),top=all[all.length-1];
+    if(Math.hypot(top.x-p.x,top.y-p.y)<top.r+12&&top.y-top.r<surf(top.x)){
+      m.parts.pop();
+      if(!m.parts.length)men.splice(n,1);else retarget(m);
+      held={x:top.x,y:top.y,r:top.r,a:top.q.a,vy:0};return;
+    }
+  }
+  if(over(p.x)&&p.y>surf(p.x)-30&&p.y<box.y+30&&h[col(p.x)]>3)held={x:p.x,y:surf(p.x),r:7,a:0,vy:0};
+};
+c.onpointermove=e=>{if(p)p=at(e)};
+c.onpointerup=c.onpointercancel=()=>{if(held)held.free=true;p=null};
+
+function settle(b){
+  // drop onto a snowman that is below the ball
+  for(const m of men){
+    const all=centers(m),top=all[all.length-1];
+    if(m.parts.length<3&&Math.abs(b.x-top.x)<top.r*.9+8&&b.y<top.y-top.r*.3&&b.y>top.y-top.r-b.r-45){
+      m.parts.push({r:b.r,tr:b.r,a:b.a,dx:b.x-m.x});retarget(m);return true;
+    }
+  }
+  return false;
+}
+function update(){
+  clock+=16;
+  const age=clock-gustAt;
+  wind=age<2600?Math.sin(Math.PI*age/2600):0;
+  if(wind>.05)for(let i=0;i<h.length;i++){
+    if(h[i]<=0)continue;
+    const lost=Math.min(h[i],h[i]*.03*wind+.25*wind);h[i]-=lost;
+    if(Math.random()<lost*.12&&puffs.length<600)puffs.push({x:box.x+i*S,y:surf(box.x+i*S),vx:3+Math.random()*6*wind,vy:-1-Math.random()*2,r:1+Math.random()*2.2});
+  }
+  puffs=puffs.filter(f=>{f.x+=f.vx;f.y+=f.vy;f.vy+=.04;return f.x<W+10&&f.y<H});
+  if(held){
+    const b=held;
+    if(!b.free){
+      const ground=surf(p.x)-b.r*.85,rolling=p.y>ground-55&&over(p.x);
+      const nx=b.x+(p.x-b.x)*.35,dist=Math.abs(nx-b.x);
+      if(rolling){
+        b.a+=(nx-b.x)/b.r;b.x=nx;b.y+=(surf(nx)-b.r*.85-b.y)*.5;
+        const i=col(nx);
+        if(h[i]>1&&b.r<MAXR){
+          b.r=Math.min(MAXR,b.r+dist*.045*(14/(b.r+7)));
+          for(let k=-4;k<=4;k++){const j=i+k;if(j>=0&&j<h.length)h[j]=Math.max(0,h[j]-dist*.035)}
+        }
+      }else{b.x=nx;b.y+=(p.y-b.y)*.35}
+    }else if(settle(b)){held=null}
+    else{
+      b.vy+=.35;b.y+=b.vy;
+      const g=over(b.x)?surf(b.x)-b.r*.85:H+99;
+      if(b.y>=g){
+        if(over(b.x))men.push({x:b.x,base:g+b.r*.85,parts:[{r:b.r,tr:b.r,a:b.a,dx:0}]});
+        held=null;
+      }
+    }
+  }
+  for(const m of men){
+    for(const q of m.parts){q.r+=(q.tr-q.r)*.04;q.dx*=.92}
+    // dig under a ball and it sinks; new snow just buries it
+    if(surf(m.x)>m.base+3)m.base+=Math.min(3,surf(m.x)-m.base);
+  }
+  for(let i=0;i<h.length;i++){
+    if(box.y-h[i]>60)h[i]+=.004*(amount/40)*(.5+Math.random());
+  }
+  for(let i=0;i<h.length-1;i++){
+    const d=h[i]-h[i+1];
+    if(Math.abs(d)>1.6){const v=(d-Math.sign(d)*1.6)*.3;h[i]-=v;h[i+1]+=v}
+  }
+  // ends stay low and round
+  for(let i=0;i<8;i++){const lim=5+i*5;h[i]=Math.min(h[i],lim);h[h.length-1-i]=Math.min(h[h.length-1-i],lim)}
+}
+function snow(t){
+  const want=amount*3;
+  while(flakes.length<want)flakes.push(flake(-5-Math.random()*H));
+  flakes.forEach((f,i)=>{
+    f.x+=wind*(4+f.r*2);if(f.x>W+9)f.x=-8;
+    f.y+=.35+f.r*.3;f.x+=Math.sin(t/900+f.s)*.3;
+    if(over(f.x)&&f.y>=surf(f.x)&&f.y<box.y){pile(f.x,f.r*6,6);flakes[i]=flake()}
+    else if(f.y>H+5||f.x<-9||f.x>W+9)flakes[i]=flake();
+  });
+  if(flakes.length>want)flakes.length=Math.max(want,flakes.length-2);
+}
+function circle(px,py,r){x.beginPath();x.arc(px,py,r,0,7)}
+function outline(b,a){
+  x.beginPath();
+  for(let i=0;i<=40;i++){
+    const t=i/40*Math.PI*2,k=1+.022*Math.sin(t*2+1.3)+.015*Math.sin(t*3+4)+.008*Math.sin(t*5+2);
+    x.lineTo(b.x+Math.cos(t+(a||0))*b.r*k,b.y+Math.sin(t+(a||0))*b.r*k*.97);
+  }
+  x.closePath();
+}
+function ball(b,a){
+  const g=x.createRadialGradient(b.x-b.r*.25,b.y-b.r*.35,b.r*.3,b.x,b.y,b.r*1.05);
+  g.addColorStop(0,'#ececec');g.addColorStop(.72,'#e8e8e8');g.addColorStop(1,'#d8d8db');
+  x.fillStyle=g;outline(b,a);x.fill();
+  x.save();x.clip();x.translate(b.x,b.y);x.rotate(a||0);
+  x.fillStyle=grain;x.fillRect(-b.r*1.5,-b.r*1.5,b.r*3,b.r*3);x.restore();
+}
+function neck(low,up){
+  x.save();circle(low.x,low.y,low.r);x.clip();x.translate(up.x,up.y+up.r*.9);x.scale(1,.42);
+  const g=x.createRadialGradient(0,0,0,0,0,up.r*1.15);
+  g.addColorStop(0,'rgba(90,90,110,.14)');g.addColorStop(1,'rgba(90,90,110,0)');
+  x.fillStyle=g;circle(0,0,up.r*1.15);x.fill();x.restore();
+}
+function arms(b,t,alpha){
+  x.globalAlpha=alpha;x.strokeStyle='#3d3a38';x.lineCap='round';x.lineJoin='round';x.lineWidth=Math.max(2,b.r*.12);
+  for(const s of[-1,1]){
+    const wave=(t+b.x*53)%9000<1400&&s>0?Math.sin(t/110)*.3:0,L=b.r*.9;
+    x.save();x.translate(b.x+s*b.r*.82,b.y);x.scale(s,1);x.rotate(-.25+wave);
+    x.beginPath();x.moveTo(0,0);x.quadraticCurveTo(L*.4,L*.08,L*.72,-L*.26);
+    x.moveTo(L*.47,-L*.11);x.quadraticCurveTo(L*.64,-L*.06,L*.76,-L*.1);x.stroke();x.restore();
+  }
+  x.globalAlpha=1;
+}
+function scarf(head){
+  const r=head.r,y=head.y+r*.86;
+  x.fillStyle='#c4604a';
+  x.save();x.translate(head.x+r*.22,y+r*.1);x.rotate(-.14);x.fillRect(0,0,r*.4,r*1.1);x.restore();
+  x.fillStyle='#d2745a';x.beginPath();
+  x.moveTo(head.x-r*.84,y-r*.22);x.quadraticCurveTo(head.x,y+r*.1,head.x+r*.84,y-r*.24);
+  x.quadraticCurveTo(head.x+r*.98,y,head.x+r*.86,y+r*.14);
+  x.quadraticCurveTo(head.x,y+r*.48,head.x-r*.84,y+r*.14);
+  x.quadraticCurveTo(head.x-r*.97,y-r*.04,head.x-r*.84,y-r*.22);x.fill();
+}
+function face(b,t,alpha){
+  // yaw: 0 looks at the viewer, +-1 is turned sideways
+  const goal=held,q=b.q;q.look??=Math.random()<.3?0:.7;
+  const want=goal?Math.max(-1,Math.min(1,(goal.x-b.x)/110)):q.look;
+  q.yaw=(q.yaw??want)+(want-(q.yaw??want))*.08;
+  const r=b.r,sn=Math.sin(q.yaw),cs=Math.cos(q.yaw),blink=(t+b.x*37)%4200<130?.15:1;
+  x.globalAlpha=alpha;x.fillStyle='#38332f';
+  for(const s of[-1,1]){
+    const a=q.yaw*.7+s*.36;
+    x.beginPath();x.ellipse(b.x+Math.sin(a)*r*.82,b.y-r*.2,r*.1*(.6+.4*Math.cos(a)),r*.11*blink,0,0,7);x.fill();
+  }
+  const bx=b.x+sn*r*.45,by=b.y+r*.07,len=r*.85,w=r*.14;
+  const tx=bx+sn*len,ty=by+r*.05+cs*r*.06,d=Math.hypot(tx-bx,ty-by);
+  x.fillStyle='#e0784a';
+  if(d>w){
+    const a=Math.atan2(ty-by,tx-bx),o=Math.acos(Math.min(1,w*.7/d));
+    x.beginPath();x.arc(bx,by,w,a+o,a-o+Math.PI*2);x.arc(tx,ty,w*.3,a-o,a+o);x.fill();
+  }else{circle(bx,by,w);x.fill()}
+  x.globalAlpha=1;
+}
+function drawMan(m,t){
+  const all=centers(m),n=all.length;
+  m.f=n>1?Math.min(1,(m.f||0)+.025):0;
+  all.forEach((b,i)=>{
+    if(i===n-2&&m.f>0)arms(b,t,m.f);
+    ball(b,b.q.a);if(i)neck(all[i-1],b);
+  });
+  if(n>1){
+    if(n===3){x.globalAlpha=m.f;scarf(all[2]);x.globalAlpha=1}
+    face(all[n-1],t,m.f);
+  }
+}
+function drawSnow(){
+  const n=h.length,L=box.x,R=box.x+box.w;
+  const path=()=>{
+    x.beginPath();
+    const top=i=>{let v=0;for(let k=-4;k<=4;k++)v+=h[Math.max(0,Math.min(n-1,i+k))];return edge(L+i*S)-v/9},low=i=>edge(L+i*S)+2+Math.min(13,h[i]*.22);
+    x.moveTo(L-3,low(0));x.quadraticCurveTo(L-6,top(0)-2,L+3,top(1));
+    for(let i=2;i<n-1;i++)x.lineTo(L+i*S,top(i));
+    x.quadraticCurveTo(R+6,top(n-1)-2,R+3,low(n-1));
+    for(let i=n-2;i>0;i-=2)x.lineTo(L+i*S,low(i)+Math.sin(i*.17)*Math.min(2,h[i]*.2));
+    x.closePath();
+  };
+  if(!h.some(v=>v>.5))return;
+  path();x.fillStyle='#e4e4e6';x.fill();x.fillStyle=grain;x.fill();
+}
+function draw(t){
+  x.clearRect(0,0,W,H);
+  x.fillStyle='#303030';x.beginPath();
+  if(x.roundRect)x.roundRect(box.x,box.y,box.w,box.h,24);else x.rect(box.x,box.y,box.w,box.h);
+  x.fill();
+  for(const [i,m] of men.entries()){
+    x.save();x.translate(m.x,m.base);x.rotate(wind*(.05+.03*Math.sin(t/90+i*2)));x.translate(-m.x,-m.base);
+    drawMan(m,t);x.restore();
+  }
+  drawSnow();
+  if(held)ball(held,held.a);
+  x.fillStyle='#e4e4e6';for(const f of puffs){circle(f.x,f.y,f.r);x.fill()}
+  x.fillStyle='#8d8d8d';for(const f of flakes){circle(f.x,f.y,f.r);x.fill()}
+}
+addEventListener('resize',resize);resize();
+let last=0,acc=0;
+function loop(t){
+  requestAnimationFrame(loop);
+  acc+=Math.min(50,t-(last||t));last=t;
+  while(acc>=16){update();snow(t);acc-=16}
+  draw(t);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
